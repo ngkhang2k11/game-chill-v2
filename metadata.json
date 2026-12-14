@@ -1,0 +1,8 @@
+{
+  "name": "game-chill v2",
+  "description": "Imported from GitHub: ngkhang2k11/game-chill",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
