@@ -40,7 +40,7 @@ export const StructureOverlay: React.FC<StructureOverlayProps> = ({
   return (
     <section
       aria-label={`Tương tác với ${profile.name}`}
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[540px] max-w-[calc(100vw-2rem)] rounded-xl border border-white/12 bg-[#0d131d]/90 backdrop-blur-md p-5 text-stone-100 shadow-2xl"
+      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[540px] max-w-[calc(100vw-2rem)] rounded-xl border border-white/12 bg-[#0d131d]/95 p-5 text-stone-100 shadow-2xl"
     >
       <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
         <div className="flex items-center gap-2 min-w-0">

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Moon, Volume2, VolumeX, X } from 'lucide-react';
+import { Clock, Moon, Volume2, VolumeX, X } from 'lucide-react';
+import { CozyTimerState, formatTimerRemaining } from '../engine/sleepTimer';
 import { AtmosphereTarget, BiomeType, Season, WeatherType } from '../types/game';
 
 interface AtmospherePanelProps {
@@ -19,6 +20,10 @@ interface AtmospherePanelProps {
   onVolumeChange: (vol: number) => void;
   nightWhisperEnabled: boolean;
   onNightWhisperToggle: () => void;
+  timerState: CozyTimerState;
+  onStartSleepTimer: (minutes: number) => void;
+  onStartFocusTimer: (minutes: number) => void;
+  onCancelTimer: () => void;
 }
 
 const BIOMES: Array<{ id: BiomeType; label: string }> = [
@@ -27,6 +32,8 @@ const BIOMES: Array<{ id: BiomeType; label: string }> = [
   { id: 'bamboo_grove', label: 'Rừng trúc' },
   { id: 'pine_highland', label: 'Đồi thông' },
   { id: 'wetland_marsh', label: 'Đầm sen' },
+  { id: 'spider_lily_valley', label: 'Thung lũng Bỉ Ngạn' },
+  { id: 'misty_coast', label: 'Bờ Biển Sương' },
   { id: 'ancient_sanctuary', label: 'Rừng thiêng' },
 ];
 
@@ -44,6 +51,7 @@ const WEATHERS: Array<{ id: WeatherType; label: string }> = [
   { id: 'rainy', label: 'Mưa nhẹ' },
   { id: 'rainbow', label: 'Cầu vồng' },
   { id: 'breezy', label: 'Gió lá bay' },
+  { id: 'meteor_shower', label: 'Mưa sao băng' },
 ];
 
 const TIME_PRESETS: Array<{ label: string; value: number }> = [
@@ -78,13 +86,17 @@ export const AtmospherePanel: React.FC<AtmospherePanelProps> = ({
   onVolumeChange,
   nightWhisperEnabled,
   onNightWhisperToggle,
+  timerState,
+  onStartSleepTimer,
+  onStartFocusTimer,
+  onCancelTimer,
 }) => {
   if (!open) return null;
 
   return (
     <aside
       aria-label="Bảng chỉnh nhanh bầu không khí"
-      className="fixed top-16 right-4 z-30 w-[332px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-white/12 bg-[#0d131d]/85 backdrop-blur-md p-5 text-stone-100 shadow-2xl"
+      className="fixed top-16 right-4 z-30 w-[340px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-white/12 bg-[#0d131d]/95 p-5 text-stone-100 shadow-2xl"
     >
       <div className="flex items-center justify-between pb-3 border-b border-white/10">
         <h2 className="font-display text-base font-semibold tracking-tight text-amber-100">
@@ -160,7 +172,7 @@ export const AtmospherePanel: React.FC<AtmospherePanelProps> = ({
                   key={w.id}
                   type="button"
                   onClick={() => onWeatherChange(w.id)}
-                  className={`px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-amber-200 text-stone-950'
                       : 'bg-white/6 text-stone-200 hover:bg-white/12'
@@ -242,6 +254,72 @@ export const AtmospherePanel: React.FC<AtmospherePanelProps> = ({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Hẹn giờ Ngủ & Tập trung */}
+        <div className="pt-3 border-t border-white/10">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-amber-200" />
+              <span className="text-xs font-medium text-stone-300">Hẹn giờ Ngủ &amp; Tập trung</span>
+            </div>
+            {timerState.mode !== 'off' && (
+              <span className="font-mono-tabular text-xs text-amber-200">
+                {timerState.completed
+                  ? timerState.mode === 'sleep'
+                    ? 'Đã dịu âm'
+                    : 'Hoàn tất'
+                  : formatTimerRemaining(timerState.remainingSec)}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[15, 30, 45, 60].map((min) => {
+              const active =
+                timerState.mode === 'sleep' && timerState.durationSec === min * 60;
+              return (
+                <button
+                  key={`sleep-${min}`}
+                  type="button"
+                  onClick={() => onStartSleepTimer(min)}
+                  className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-indigo-300 text-stone-950'
+                      : 'bg-white/6 text-stone-200 hover:bg-white/12'
+                  }`}
+                >
+                  Ngủ {min}p
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => onStartFocusTimer(25)}
+              className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                timerState.mode === 'focus'
+                  ? 'bg-emerald-200 text-stone-950'
+                  : 'bg-white/6 text-stone-200 hover:bg-white/12'
+              }`}
+            >
+              Tập trung 25p
+            </button>
+            {timerState.mode !== 'off' && (
+              <button
+                type="button"
+                onClick={onCancelTimer}
+                className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-white/8 text-rose-200 hover:bg-white/14 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Tắt hẹn giờ
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 text-[11px] text-slate-400">
+            {timerState.mode === 'sleep'
+              ? 'Âm thanh sẽ nhỏ dần rồi lặng yên khi hết giờ.'
+              : timerState.mode === 'focus'
+              ? 'Chuông gió khẽ vang khi hết phiên tập trung.'
+              : 'Dùng chế độ Ngủ để tắt dần âm thanh, hoặc Tập trung 25 phút.'}
+          </p>
         </div>
 
         {/* Âm thanh */}

@@ -26,6 +26,8 @@ export const BIOME_ORDER: BiomeType[] = [
   'bamboo_grove',
   'pine_highland',
   'wetland_marsh',
+  'spider_lily_valley',
+  'misty_coast',
   'ancient_sanctuary',
 ];
 
@@ -36,6 +38,8 @@ const BIOME_SPAN_CHUNKS: Array<{ biome: BiomeType; chunks: number }> = [
   { biome: 'bamboo_grove', chunks: 2 },
   { biome: 'pine_highland', chunks: 3 },
   { biome: 'wetland_marsh', chunks: 2 },
+  { biome: 'spider_lily_valley', chunks: 2 },
+  { biome: 'misty_coast', chunks: 2 },
   { biome: 'ancient_sanctuary', chunks: 2 },
 ];
 const TOTAL_BIOME_CYCLE_CHUNKS = BIOME_SPAN_CHUNKS.reduce((acc, s) => acc + s.chunks, 0);
@@ -91,11 +95,11 @@ export function getBiomeAtWorldX(worldX: number, worldSeed: number): BiomeType {
 
 export function findNearestBiomeX(targetBiome: BiomeType, fromX: number, worldSeed: number): number {
   const startChunk = Math.floor(fromX / CHUNK_WIDTH);
-  for (let offset = 0; offset < 32; offset++) {
+  for (let offset = 0; offset < 40; offset++) {
     for (const dir of offset === 0 ? [0] : [1, -1]) {
       const ci = startChunk + offset * dir;
       if (getBiomeAtChunk(ci, worldSeed) === targetBiome) {
-        return ci * CHUNK_WIDTH + Math.round(CHUNK_WIDTH * 0.5);
+        return ci * CHUNK_WIDTH + Math.round(CHUNK_WIDTH * 0.42);
       }
     }
   }
@@ -104,10 +108,10 @@ export function findNearestBiomeX(targetBiome: BiomeType, fromX: number, worldSe
 
 function pickRarity(biome: BiomeType, rng: () => number): Rarity {
   const roll = rng();
-  if (biome === 'ancient_sanctuary') {
+  if (biome === 'ancient_sanctuary' || biome === 'spider_lily_valley') {
     if (roll < 0.14) return 'mythic';
-    if (roll < 0.38) return 'rare';
-    if (roll < 0.7) return 'uncommon';
+    if (roll < 0.4) return 'rare';
+    if (roll < 0.72) return 'uncommon';
     return 'common';
   }
   if (roll < 0.04) return 'mythic';
@@ -119,9 +123,23 @@ function pickRarity(biome: BiomeType, rng: () => number): Rarity {
 function pickTreeKind(
   biome: BiomeType,
   rarity: Rarity,
-  season: Season,
+  _season: Season,
   rng: () => number
 ): TreeKind {
+  if (biome === 'spider_lily_valley') {
+    if (rarity === 'mythic') return rng() < 0.5 ? 'spirit_ancient' : 'red_camellia';
+    if (rarity === 'rare') return rng() < 0.55 ? 'red_camellia' : 'lantern_tree';
+    if (rarity === 'uncommon') return rng() < 0.55 ? 'red_camellia' : 'willow';
+    return rng() < 0.5 ? 'maple' : 'willow';
+  }
+
+  if (biome === 'misty_coast') {
+    if (rarity === 'mythic') return 'spirit_ancient';
+    if (rarity === 'rare') return rng() < 0.6 ? 'lantern_tree' : 'driftwood_pine';
+    if (rarity === 'uncommon') return 'driftwood_pine';
+    return rng() < 0.65 ? 'driftwood_pine' : 'pine';
+  }
+
   if (biome === 'bamboo_grove') {
     if (rarity === 'mythic') return 'spirit_ancient';
     if (rarity === 'rare') return rng() < 0.55 ? 'ginkgo' : 'lantern_tree';
@@ -172,6 +190,14 @@ function pickFlowerKind(
   season: Season,
   rng: () => number
 ): FlowerKind {
+  if (biome === 'spider_lily_valley') {
+    if (rarity === 'mythic' && rng() < 0.35) return 'star_orchid';
+    return rng() < 0.8 ? 'spider_lily' : 'lantern_bell';
+  }
+  if (biome === 'misty_coast') {
+    if (rarity === 'rare') return 'moon_lotus';
+    return rng() < 0.72 ? 'sea_thrift' : 'bluebell';
+  }
   if (season === 'winter' && rarity === 'common') return 'snowdrop';
   if (rarity === 'mythic') return 'star_orchid';
   if (rarity === 'rare') {
@@ -199,6 +225,20 @@ function pickCreatureKind(
   hasBrook: boolean,
   rng: () => number
 ): CreatureKind {
+  if (biome === 'misty_coast') {
+    if (rarity === 'mythic') return 'stardust_sprite';
+    if (rarity === 'rare') return rng() < 0.65 ? 'sea_gull' : 'white_heron';
+    if (rarity === 'uncommon') return rng() < 0.65 ? 'sea_crab' : 'koi';
+    return rng() < 0.5 ? 'sea_crab' : 'sea_gull';
+  }
+
+  if (biome === 'spider_lily_valley') {
+    if (rarity === 'mythic') return rng() < 0.5 ? 'stardust_sprite' : 'moss_cat';
+    if (rarity === 'rare') return rng() < 0.55 ? 'spirit_fox' : 'glow_moth';
+    if (rarity === 'uncommon') return rng() < 0.55 ? 'red_fox' : 'owl';
+    return rng() < 0.55 ? 'glow_moth' : 'butterfly';
+  }
+
   if (rarity === 'mythic') {
     if (biome === 'bamboo_grove' || biome === 'pine_highland') return 'moss_cat';
     if (biome === 'ancient_sanctuary') return 'stardust_sprite';
@@ -233,6 +273,12 @@ function pickCreatureKind(
 }
 
 function pickStructureKind(biome: BiomeType, hasBrook: boolean, rng: () => number): StructureKind {
+  if (biome === 'spider_lily_valley') {
+    return rng() < 0.6 ? 'lantern_shrine' : 'wind_bell_tower';
+  }
+  if (biome === 'misty_coast') {
+    return hasBrook && rng() < 0.65 ? 'wooden_dock' : 'campfire_camp';
+  }
   if (biome === 'wetland_marsh') {
     if (hasBrook) return rng() < 0.78 ? 'wooden_dock' : 'tea_hut';
     return rng() < 0.5 ? 'tea_hut' : 'lantern_shrine';
@@ -272,6 +318,12 @@ function getStructureWidth(kind: StructureKind): number {
 }
 
 function pickNpcKind(biome: BiomeType, hasBrook: boolean, rng: () => number): NpcKind {
+  if (biome === 'spider_lily_valley') {
+    return rng() < 0.6 ? 'lantern_girl' : 'wandering_painter';
+  }
+  if (biome === 'misty_coast') {
+    return rng() < 0.55 ? 'marsh_fisher' : 'wandering_bard';
+  }
   if (biome === 'wetland_marsh' || (hasBrook && rng() < 0.35)) {
     return 'marsh_fisher';
   }
@@ -304,29 +356,42 @@ export function generateWorldChunk(
   const seed = hashInt(chunkIndex * 7919 + worldSeed * 131);
   const rng = createRng(seed);
 
-  // Biome-driven brooks & wetland ponds
+  // Biome-driven brooks, wetland ponds & misty coastal tides
   let brook: BrookSegment | null = null;
-  const brookChance =
-    chunkIndex === 0
-      ? 0
-      : biome === 'wetland_marsh'
-      ? 0.82
-      : biome === 'tall_grassland'
-      ? 0.1
-      : biome === 'bamboo_grove'
-      ? 0.46
-      : biome === 'pine_highland'
-      ? 0.16
-      : 0.3;
-
-  if (rng() < brookChance) {
-    const bx = startX + 36 + rng() * 64;
-    const bw = biome === 'wetland_marsh' ? 40 + rng() * 34 : 26 + rng() * 24;
+  if (biome === 'misty_coast') {
+    const bx = startX + 76 + rng() * 18;
+    const bw = 72 + rng() * 22;
     brook = {
       startX: Math.round(bx),
-      endX: Math.round(bx + bw),
+      endX: Math.round(Math.min(endX - 8, bx + bw)),
       surfaceOffset: 1,
+      isCoast: true,
     };
+  } else {
+    const brookChance =
+      chunkIndex === 0
+        ? 0
+        : biome === 'wetland_marsh'
+        ? 0.82
+        : biome === 'tall_grassland'
+        ? 0.1
+        : biome === 'bamboo_grove'
+        ? 0.46
+        : biome === 'pine_highland'
+        ? 0.16
+        : biome === 'spider_lily_valley'
+        ? 0.25
+        : 0.3;
+
+    if (rng() < brookChance) {
+      const bx = startX + 36 + rng() * 64;
+      const bw = biome === 'wetland_marsh' ? 40 + rng() * 34 : 26 + rng() * 24;
+      brook = {
+        startX: Math.round(bx),
+        endX: Math.round(bx + bw),
+        surfaceOffset: 1,
+      };
+    }
   }
 
   const isInBrook = (x: number) =>
@@ -335,7 +400,7 @@ export function generateWorldChunk(
   // Ultra-sparse, lonely interactive structures (stride of 10 chunks, ~48% roll)
   const structures: StructureEntity[] = [];
   const structSlot = ((chunkIndex % 10) + 10) % 10 === 4;
-  if (structSlot && rng() < (biome === 'wetland_marsh' ? 0.62 : 0.48)) {
+  if (structSlot && rng() < (biome === 'wetland_marsh' || biome === 'misty_coast' ? 0.65 : 0.48)) {
     const kind = pickStructureKind(biome, brook !== null, rng);
     const width = getStructureWidth(kind);
     let sx = Math.round(startX + 32 + rng() * (CHUNK_WIDTH - 64));
@@ -396,6 +461,8 @@ export function generateWorldChunk(
       ? rng() < 0.45
         ? 1
         : 0
+      : biome === 'misty_coast'
+      ? 1 + Math.floor(rng() * 2)
       : biome === 'meadow'
       ? 2 + Math.floor(rng() * 2)
       : 2 + Math.floor(rng() * 3);
@@ -418,7 +485,7 @@ export function generateWorldChunk(
     const canopyRadius =
       kind === 'sapling'
         ? 5 + Math.floor(rng() * 3)
-        : kind === 'pine'
+        : kind === 'pine' || kind === 'driftwood_pine'
         ? 8 + Math.floor(rng() * 4)
         : Math.round(baseHeight * (0.36 + rng() * 0.1));
 
@@ -452,10 +519,10 @@ export function generateWorldChunk(
 
   // Grass tufts: tall_grassland grows lush, sweeping 6-8px grass nearly as tall as the 8px player!
   const grass: GrassTuft[] = [];
-  const grassStepMin = biome === 'tall_grassland' ? 2 : 6;
+  const grassStepMin = biome === 'tall_grassland' ? 2 : biome === 'misty_coast' ? 9 : 6;
   const grassStepRand = biome === 'tall_grassland' ? 2 : 4;
   for (let gx = startX + 2; gx < endX; gx += grassStepMin + Math.floor(rng() * grassStepRand)) {
-    if (brook && gx >= brook.startX + 1 && gx <= brook.endX - 1) continue;
+    if (brook && gx >= brook.startX - 4 && gx <= brook.endX + 4) continue;
     if (isNearStructure(gx, 0)) continue;
     grass.push({
       x: gx,
@@ -471,12 +538,17 @@ export function generateWorldChunk(
     });
   }
 
-  // Fewer, cleaner flowers (4 to 8 per chunk)
+  // Fewer, cleaner flowers (4 to 8 per chunk; richer in spider_lily_valley & meadow)
   const flowers: FlowerEntity[] = [];
-  const flowerCount = biome === 'meadow' ? 5 + Math.floor(rng() * 4) : 3 + Math.floor(rng() * 4);
+  const flowerCount =
+    biome === 'spider_lily_valley'
+      ? 8 + Math.floor(rng() * 4)
+      : biome === 'meadow'
+      ? 5 + Math.floor(rng() * 4)
+      : 3 + Math.floor(rng() * 4);
   for (let i = 0; i < flowerCount; i++) {
     const fx = Math.round(startX + 6 + rng() * (CHUNK_WIDTH - 12));
-    if (brook && fx >= brook.startX && fx <= brook.endX) continue;
+    if (brook && fx >= brook.startX - 2 && fx <= brook.endX + 2) continue;
     if (isNearStructure(fx, 1)) continue;
     const rarity = pickRarity(biome, rng);
     const kind = pickFlowerKind(biome, rarity, season, rng);
@@ -485,7 +557,7 @@ export function generateWorldChunk(
       x: fx,
       kind,
       rarity,
-      height: 3 + Math.floor(rng() * 3),
+      height: kind === 'spider_lily' ? 4 + Math.floor(rng() * 2) : 3 + Math.floor(rng() * 3),
       swayPhase: rng() * Math.PI * 2,
       colorVariant: Math.floor(rng() * 3),
     });
@@ -507,6 +579,8 @@ export function generateWorldChunk(
         cx = Math.round(brook.startX + 4 + rng() * Math.max(5, brook.endX - brook.startX - 8));
         brookBounds = { startX: brook.startX, endX: brook.endX };
       }
+    } else if (kind === 'sea_crab' && brook) {
+      cx = rng() < 0.5 ? brook.startX - 4 : brook.endX + 4;
     }
 
     let perchedTreeX: number | undefined;
@@ -533,8 +607,9 @@ export function generateWorldChunk(
         kind === 'butterfly' ||
         kind === 'dragonfly' ||
         kind === 'glow_moth' ||
-        kind === 'stardust_sprite'
-          ? 7 + rng() * 12
+        kind === 'stardust_sprite' ||
+        kind === 'sea_gull'
+          ? 7 + rng() * 14
           : kind === 'koi'
           ? -1
           : perchedY ?? 0,

@@ -20,6 +20,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({ onStart }) => {
 
         <button
           type="button"
+          data-start="true"
           onClick={onStart}
           className="px-7 py-3 rounded-xl bg-stone-200 text-stone-950 font-medium text-sm hover:bg-white active:scale-[0.98] transition-all shadow-lg cursor-pointer whitespace-nowrap shrink-0"
         >

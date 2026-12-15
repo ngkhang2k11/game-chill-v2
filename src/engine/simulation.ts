@@ -4,7 +4,9 @@ import {
   BiomeType,
   CloudEntity,
   CloudStyle,
+  CompanionState,
   CreatureEntity,
+  CreatureKind,
   FallingFruit,
   FallingLeaf,
   Firefly,
@@ -14,6 +16,7 @@ import {
   RainSplash,
   Season,
   ShootingStar,
+  SkyLantern,
   SparkleMote,
   SpiritState,
   StructureEntity,
@@ -24,6 +27,7 @@ import {
   WorldChunk,
 } from '../types/game';
 import { NatureAudioEngine } from './audio';
+import { JOURNAL_ENTRY_MAP } from './journal';
 import { SEASON_PALETTES } from './palettes';
 import { LOGICAL_HEIGHT } from './renderer';
 import {
@@ -41,8 +45,23 @@ export interface InputState {
   jumpRequested: boolean;
 }
 
-const WEATHER_ORDER: WeatherType[] = ['sunny', 'shaded', 'misty', 'rainy', 'rainbow', 'breezy'];
+const WEATHER_ORDER: WeatherType[] = [
+  'sunny',
+  'shaded',
+  'misty',
+  'rainy',
+  'rainbow',
+  'breezy',
+  'meteor_shower',
+];
 const SEASON_ORDER: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+const COMPANION_KINDS: ReadonlySet<CreatureKind> = new Set([
+  'moss_cat',
+  'red_fox',
+  'spirit_fox',
+  'rabbit',
+  'white_fawn',
+]);
 
 export class WorldSimulation {
   public worldSeed = 4219;
@@ -60,6 +79,9 @@ export class WorldSimulation {
     hopHeight: 0,
     hopVel: 0,
     glowPulse: 0,
+    isResting: false,
+    lanternLit: false,
+    restTimer: 0,
     trail: [],
   };
 
@@ -84,6 +106,7 @@ export class WorldSimulation {
     fireflyFactor: 0.4,
     mistIntensity: 0.9,
     auroraAlpha: 0,
+    meteorShowerIntensity: 0,
   };
 
   public chunks: Map<number, WorldChunk> = new Map();
@@ -97,7 +120,10 @@ export class WorldSimulation {
   public shootingStars: ShootingStar[] = [];
   public sparkles: SparkleMote[] = [];
   public floatingLanterns: FloatingLantern[] = [];
+  public skyLanterns: SkyLantern[] = [];
+  public companion: CompanionState | null = null;
   public structureStates: Map<string, StructureInteractionState> = new Map();
+  public externalMistBoost = 0;
 
   private stepAudioTimer = 0;
   private waterRippleTimer = 0;
@@ -107,6 +133,7 @@ export class WorldSimulation {
   private sparkleTimer = 0;
   private structureAmbientTimer = 0;
   private weatherAutoTimer = 36;
+  private calmBondTimer = 0;
   private lastDayIndex = 0;
   private dayCounter = 0;
 
@@ -201,9 +228,92 @@ export class WorldSimulation {
     this.spirit.x = targetX;
     this.spirit.y = getTerrainY(targetX);
     this.spirit.vx = 0;
+    this.spirit.isResting = false;
+    this.spirit.restTimer = 0;
     this.spirit.trail = [];
+    if (this.companion) {
+      this.companion.x = targetX - this.spirit.facing * 12;
+    }
     this.cameraX = targetX - this.logicalWidth * 0.42;
     this.ensureChunksAround(targetX);
+  }
+
+  public toggleRest(audio?: NatureAudioEngine): boolean {
+    this.spirit.isResting = !this.spirit.isResting;
+    this.spirit.restTimer = 0;
+    if (this.spirit.isResting) {
+      this.spirit.vx = 0;
+    }
+    audio?.playRestToggle(this.spirit.isResting);
+    return this.spirit.isResting;
+  }
+
+  public toggleLantern(audio?: NatureAudioEngine): boolean {
+    this.spirit.lanternLit = !this.spirit.lanternLit;
+    audio?.playRestToggle(this.spirit.lanternLit);
+    return this.spirit.lanternLit;
+  }
+
+  public launchSkyLantern(message?: string, audio?: NatureAudioEngine): void {
+    const gy = getTerrainY(this.spirit.x);
+    this.skyLanterns.push({
+      id: `skylantern_${Math.round(this.elapsedTime * 1000)}_${Math.floor(Math.random() * 1000)}`,
+      x: this.spirit.x + this.spirit.facing * 3,
+      y: gy - 10,
+      vx: (Math.random() - 0.5) * 2.5,
+      vy: -5.4 - Math.random() * 1.8,
+      age: 0,
+      maxAge: 34,
+      phase: Math.random() * Math.PI * 2,
+      message,
+    });
+    for (let i = 0; i < 10; i++) {
+      this.sparkles.push({
+        x: this.spirit.x + (Math.random() - 0.5) * 10,
+        y: gy - 10 - Math.random() * 6,
+        vx: (Math.random() - 0.5) * 6,
+        vy: -8 - Math.random() * 7,
+        age: 0,
+        maxAge: 1.2 + Math.random() * 0.5,
+        color: '#fef08a',
+      });
+    }
+    audio?.playSkyLanternChime();
+  }
+
+  public collectNearbyDiscoveries(): string[] {
+    const found: string[] = [];
+    const biome = this.getCurrentBiome();
+    const biomeKey = `biome:${biome}`;
+    if (JOURNAL_ENTRY_MAP[biomeKey]) found.push(biomeKey);
+
+    for (const chunk of this.chunks.values()) {
+      for (const npc of chunk.npcs) {
+        if (Math.abs(npc.x - this.spirit.x) <= 68) {
+          const key = `npc:${npc.kind}`;
+          if (JOURNAL_ENTRY_MAP[key]) found.push(key);
+        }
+      }
+      for (const tree of chunk.trees) {
+        if (Math.abs(tree.x - this.spirit.x) <= 64) {
+          const key = `flora:${tree.kind}`;
+          if (JOURNAL_ENTRY_MAP[key]) found.push(key);
+        }
+      }
+      for (const flower of chunk.flowers) {
+        if (Math.abs(flower.x - this.spirit.x) <= 58) {
+          const key = `flora:${flower.kind}`;
+          if (JOURNAL_ENTRY_MAP[key]) found.push(key);
+        }
+      }
+      for (const creature of chunk.creatures) {
+        if (Math.abs(creature.x - this.spirit.x) <= 64) {
+          const key = `creature:${creature.kind}`;
+          if (JOURNAL_ENTRY_MAP[key]) found.push(key);
+        }
+      }
+    }
+    return found;
   }
 
   public setSeason(season: Season): void {
@@ -487,8 +597,10 @@ export class WorldSimulation {
     this.updateClouds(dt);
     this.updateTrees(dt, audio);
     this.updateCreatures(dt, audio, isPlaying);
+    this.updateCompanion(dt, audio, isPlaying);
     this.updateNpcsAndStructures(dt);
     this.updateFloatingLanterns(dt);
+    this.updateSkyLanterns(dt);
     this.updateLeaves(dt);
     this.updateFruits(dt);
     this.updateRain(dt);
@@ -497,7 +609,7 @@ export class WorldSimulation {
     this.updateShootingStars(dt);
     this.updateSparkles(dt);
 
-    audio.update(dt, this.elapsedTime, this.visuals, this.target.season);
+    audio.update(dt, this.elapsedTime, this.visuals, this.target.season, this.getCurrentBiome());
   }
 
   public handleCanvasClick(
@@ -932,6 +1044,7 @@ export class WorldSimulation {
     let targetRainbow = 0;
     let targetWind = 0.24;
     let targetMist = 0;
+    let targetMeteor = 0;
 
     switch (this.target.weather) {
       case 'sunny':
@@ -972,6 +1085,22 @@ export class WorldSimulation {
         targetRainbow = 0;
         targetWind = 0.88;
         break;
+      case 'meteor_shower':
+        targetCloud = 0.14;
+        targetRain = 0;
+        targetRainbow = 0;
+        targetWind = 0.18;
+        targetMist = 0.12;
+        targetMeteor = 1.0;
+        break;
+    }
+
+    // Coastal mist gently curls over Misty Coast shoreline
+    if (this.getCurrentBiome() === 'misty_coast') {
+      targetMist = Math.max(targetMist, 0.48);
+    }
+    if (this.externalMistBoost > 0) {
+      targetMist = Math.min(1.0, targetMist + this.externalMistBoost);
     }
 
     // Subtle natural morning dew mist near dawn when calm
@@ -987,11 +1116,16 @@ export class WorldSimulation {
     this.visuals.rainbowAlpha += (targetRainbow - this.visuals.rainbowAlpha) * lerpRate;
     this.visuals.windStrength += (targetWind - this.visuals.windStrength) * lerpRate;
     this.visuals.mistIntensity += (targetMist - this.visuals.mistIntensity) * lerpRate;
+    this.visuals.meteorShowerIntensity +=
+      (targetMeteor - this.visuals.meteorShowerIntensity) * lerpRate;
 
     const dayLight = Math.max(0, Math.min(1, (elev + 0.15) / 0.65));
     this.visuals.sunlightIntensity =
       dayLight * (1 - this.visuals.rainIntensity * 0.75) * (1 - this.visuals.cloudCover * 0.45);
-    this.visuals.starAlpha = Math.max(0, (night - 0.35) / 0.65) * (1 - this.visuals.cloudCover * 0.7);
+    this.visuals.starAlpha = Math.max(
+      this.visuals.meteorShowerIntensity * 0.62,
+      Math.max(0, (night - 0.35) / 0.65) * (1 - this.visuals.cloudCover * 0.7)
+    );
     this.visuals.fireflyFactor =
       this.target.season === 'winter'
         ? 0
@@ -1016,14 +1150,34 @@ export class WorldSimulation {
     isPlaying: boolean
   ): void {
     const moveDir = isPlaying ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
+    if (moveDir !== 0 || (isPlaying && input.jumpRequested)) {
+      this.spirit.isResting = false;
+      this.spirit.restTimer = 0;
+    }
+
     const maxSpeed = input.fast ? 54 : 30;
-    const targetVx = moveDir * maxSpeed;
+    const targetVx = this.spirit.isResting ? 0 : moveDir * maxSpeed;
 
     this.spirit.vx += (targetVx - this.spirit.vx) * Math.min(1, dt * 8);
     this.spirit.x += this.spirit.vx * dt;
 
     if (moveDir !== 0) {
       this.spirit.facing = moveDir > 0 ? 1 : -1;
+    }
+
+    if (this.spirit.isResting) {
+      this.spirit.restTimer += dt;
+      if (Math.random() < dt * 1.4) {
+        this.sparkles.push({
+          x: this.spirit.x + (Math.random() - 0.5) * 14,
+          y: this.spirit.y - 3 - Math.random() * 5,
+          vx: (Math.random() - 0.5) * 2,
+          vy: -3 - Math.random() * 3,
+          age: 0,
+          maxAge: 1.2 + Math.random() * 0.5,
+          color: this.spirit.lanternLit ? '#fef08a' : '#d1fae5',
+        });
+      }
     }
 
     const speedAbs = Math.abs(this.spirit.vx);
@@ -1120,19 +1274,24 @@ export class WorldSimulation {
 
         const isStartled = (c.startleTimer ?? 0) > 0;
 
-        // Flying insects & sprites
+        // Flying insects, sea gulls & sprites
         if (
           c.kind === 'butterfly' ||
           c.kind === 'dragonfly' ||
           c.kind === 'glow_moth' ||
-          c.kind === 'stardust_sprite'
+          c.kind === 'stardust_sprite' ||
+          c.kind === 'sea_gull'
         ) {
           if (isStartled) {
             c.x += c.vx * dt;
             c.vx *= Math.max(0, 1 - dt * 1.8);
-            c.yOffset = Math.min(26, c.yOffset + c.vy * dt);
+            c.yOffset = Math.min(28, c.yOffset + c.vy * dt);
             c.vy *= Math.max(0, 1 - dt * 2.5);
             c.homeX = c.x;
+          } else if (c.kind === 'sea_gull') {
+            c.x += Math.sin(this.elapsedTime * 0.65 + c.animPhase) * 16 * dt;
+            c.yOffset = 15 + Math.sin(this.elapsedTime * 1.4 + c.animPhase) * 4;
+            c.facing = Math.cos(this.elapsedTime * 0.65 + c.animPhase) >= 0 ? 1 : -1;
           } else {
             c.x += Math.sin(this.elapsedTime * 1.1 + c.animPhase) * 10 * dt;
             c.yOffset = 10 + Math.sin(this.elapsedTime * 2.1 + c.animPhase) * 6;
@@ -1265,16 +1424,129 @@ export class WorldSimulation {
         }
 
         // Shy creatures gently step aside if spirit walks right up to them
-        if (distToSpirit < 16 && c.kind !== 'spirit_fox' && c.kind !== 'white_fawn' && c.kind !== 'snail') {
+        if (
+          distToSpirit < 16 &&
+          !this.spirit.isResting &&
+          c.kind !== 'spirit_fox' &&
+          c.kind !== 'white_fawn' &&
+          c.kind !== 'snail' &&
+          this.companion?.creatureId !== c.id
+        ) {
           const away = c.x >= this.spirit.x ? 1 : -1;
           c.facing = away;
-          c.vx = away * 18;
+          c.vx = away * (c.kind === 'sea_crab' ? 20 : 18);
           c.state = c.kind === 'rabbit' || c.kind === 'frog' ? 'hop' : 'move';
           c.stateTimer = 0.8;
         }
 
         c.x += c.vx * dt;
       }
+    }
+  }
+
+  private updateCompanion(dt: number, audio: NatureAudioEngine, isPlaying: boolean): void {
+    // Check if an active companion expires
+    if (this.companion) {
+      this.companion.remainingTime -= dt;
+      if (this.companion.remainingTime <= 0) {
+        const gy = getTerrainY(this.companion.x);
+        for (let i = 0; i < 6; i++) {
+          this.sparkles.push({
+            x: this.companion.x + (Math.random() - 0.5) * 6,
+            y: gy - 3 - Math.random() * 4,
+            vx: (Math.random() - 0.5) * 8,
+            vy: -5 - Math.random() * 5,
+            age: 0,
+            maxAge: 0.9,
+            color: '#d1fae5',
+          });
+        }
+        this.companion = null;
+      } else {
+        const desiredX = this.spirit.x - this.spirit.facing * 12;
+        const diff = desiredX - this.companion.x;
+        const absDiff = Math.abs(diff);
+        if (absDiff > 4) {
+          const speed = absDiff > 32 ? 48 : 26;
+          this.companion.vx = Math.sign(diff) * speed;
+          this.companion.facing = diff >= 0 ? 1 : -1;
+          this.companion.state = this.companion.kind === 'rabbit' ? 'hop' : 'follow';
+          this.companion.x += this.companion.vx * dt;
+          if (this.companion.kind === 'rabbit' && this.companion.yOffset <= 0 && absDiff > 6) {
+            this.companion.vy = 20;
+          }
+        } else {
+          this.companion.vx = 0;
+          this.companion.state = 'idle';
+          this.companion.facing = this.spirit.facing;
+        }
+        if (this.companion.yOffset > 0 || this.companion.vy > 0) {
+          this.companion.yOffset += this.companion.vy * dt;
+          this.companion.vy -= 85 * dt;
+          if (this.companion.yOffset <= 0) {
+            this.companion.yOffset = 0;
+            this.companion.vy = 0;
+          }
+        }
+      }
+      return;
+    }
+
+    if (!isPlaying) return;
+
+    // Gentle bonding: stand calm or rest near a tameable creature (or when a settled fruit is nearby)
+    const isCalm = Math.abs(this.spirit.vx) < 2.2;
+    let candidate: CreatureEntity | null = null;
+    for (const chunk of this.chunks.values()) {
+      for (const c of chunk.creatures) {
+        if (!COMPANION_KINDS.has(c.kind)) continue;
+        if ((c.startleTimer ?? 0) > 0) continue;
+        const d = Math.abs(c.x - this.spirit.x);
+        if (d <= 28) {
+          candidate = c;
+          break;
+        }
+      }
+      if (candidate) break;
+    }
+
+    const fruitNearSpirit = this.fruits.some(
+      (f) => f.settled && Math.abs(f.x - this.spirit.x) <= 32
+    );
+
+    if (candidate && (isCalm || fruitNearSpirit)) {
+      const rate = this.spirit.isResting || fruitNearSpirit ? 1.8 : 0.75;
+      this.calmBondTimer += dt * rate;
+      if (this.calmBondTimer >= 1.6) {
+        this.calmBondTimer = 0;
+        this.companion = {
+          creatureId: candidate.id,
+          kind: candidate.kind,
+          x: candidate.x,
+          yOffset: 0,
+          vx: 0,
+          vy: 0,
+          facing: this.spirit.facing,
+          animPhase: candidate.animPhase,
+          remainingTime: 44,
+          state: 'follow',
+        };
+        audio.playCompanionChime();
+        const cy = getTerrainY(candidate.x);
+        for (let i = 0; i < 8; i++) {
+          this.sparkles.push({
+            x: candidate.x + (Math.random() - 0.5) * 8,
+            y: cy - 3 - Math.random() * 5,
+            vx: (Math.random() - 0.5) * 7,
+            vy: -6 - Math.random() * 6,
+            age: 0,
+            maxAge: 1.0,
+            color: '#fef08a',
+          });
+        }
+      }
+    } else {
+      this.calmBondTimer = Math.max(0, this.calmBondTimer - dt * 0.5);
     }
   }
 
@@ -1462,25 +1734,35 @@ export class WorldSimulation {
         f.baseX = f.x;
         f.baseY = getTerrainY(f.x) - 8 - Math.random() * 34;
       }
+      // Gently drift closer when spirit is sitting/resting peacefully
+      if (this.spirit.isResting && Math.abs(f.baseX - this.spirit.x) < 60) {
+        const pullX = (this.spirit.x - f.baseX) * Math.min(1, dt * 0.25);
+        const targetY = getTerrainY(this.spirit.x) - 9;
+        const pullY = (targetY - f.baseY) * Math.min(1, dt * 0.2);
+        f.baseX += pullX;
+        f.baseY += pullY;
+      }
       f.x = f.baseX + Math.sin(this.elapsedTime * 0.7 + f.phase) * 8;
       f.y = f.baseY + Math.cos(this.elapsedTime * 1.1 + f.phase * 1.3) * 5;
     }
-    void dt;
   }
 
   private updateShootingStars(dt: number): void {
-    if (this.visuals.starAlpha > 0.25) {
+    const isShower = this.visuals.meteorShowerIntensity > 0.25;
+    if (this.visuals.starAlpha > 0.25 || isShower) {
       this.shootingStarTimer -= dt;
       if (this.shootingStarTimer <= 0) {
-        this.shootingStarTimer = 3.5 + Math.random() * 6.5;
-        const fromLeft = Math.random() < 0.6;
+        this.shootingStarTimer = isShower
+          ? 0.28 + Math.random() * 0.55
+          : 3.5 + Math.random() * 6.5;
+        const fromLeft = Math.random() < 0.65;
         this.shootingStars.push({
-          x: fromLeft ? 40 + Math.random() * 140 : this.logicalWidth - 40 - Math.random() * 100,
-          y: 10 + Math.random() * 42,
-          vx: (fromLeft ? 1 : -1) * (135 + Math.random() * 55),
-          vy: 42 + Math.random() * 30,
+          x: fromLeft ? 20 + Math.random() * 150 : this.logicalWidth - 20 - Math.random() * 110,
+          y: 6 + Math.random() * 44,
+          vx: (fromLeft ? 1 : -1) * (135 + Math.random() * 65),
+          vy: 42 + Math.random() * 32,
           life: 0,
-          maxLife: 0.75 + Math.random() * 0.45,
+          maxLife: 0.7 + Math.random() * 0.45,
         });
       }
     }
@@ -1625,6 +1907,19 @@ export class WorldSimulation {
       l.y = getTerrainY(l.x) + 1 + Math.sin(this.elapsedTime * 2.2 + l.phase) * 0.4;
       if (l.age >= l.maxAge) {
         this.floatingLanterns.splice(i, 1);
+      }
+    }
+  }
+
+  private updateSkyLanterns(dt: number): void {
+    for (let i = this.skyLanterns.length - 1; i >= 0; i--) {
+      const s = this.skyLanterns[i];
+      s.age += dt;
+      const sway = Math.sin(this.elapsedTime * 1.4 + s.phase) * 2.2;
+      s.x += (s.vx + this.visuals.windStrength * 3.8 + sway) * dt;
+      s.y += s.vy * dt;
+      if (s.age >= s.maxAge || s.y < -12) {
+        this.skyLanterns.splice(i, 1);
       }
     }
   }

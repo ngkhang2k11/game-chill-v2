@@ -1,4 +1,4 @@
-import { AtmosphereVisuals, Season } from '../types/game';
+import { AtmosphereVisuals, BiomeType, Season } from '../types/game';
 
 export class NatureAudioEngine {
   private ctx: AudioContext | null = null;
@@ -6,12 +6,19 @@ export class NatureAudioEngine {
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
+  private seaGain: GainNode | null = null;
+  private seaFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private enabled = true;
   private volume = 0.55;
+  private externalFadeFactor = 1;
   private cricketCooldown = 1.2;
   private wonderCooldown = 0;
+
+  private getEffectiveVolume(): number {
+    return this.enabled ? this.volume * this.externalFadeFactor : 0;
+  }
 
   public initAndResume(): void {
     if (!this.ctx) {
@@ -24,7 +31,7 @@ export class NatureAudioEngine {
       this.ctx = ctx;
 
       const master = ctx.createGain();
-      master.gain.value = this.enabled ? this.volume : 0;
+      master.gain.value = this.getEffectiveVolume();
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -90,6 +97,26 @@ export class NatureAudioEngine {
       rainSrc.start();
 
       this.rainGain = rainGain;
+
+      // Continuous Coastal Wave Surf Bed (fades in gently in misty_coast)
+      const seaSrc = ctx.createBufferSource();
+      seaSrc.buffer = buffer;
+      seaSrc.loop = true;
+
+      const seaFilter = ctx.createBiquadFilter();
+      seaFilter.type = 'lowpass';
+      seaFilter.frequency.value = 420;
+
+      const seaGain = ctx.createGain();
+      seaGain.gain.value = 0;
+
+      seaSrc.connect(seaFilter);
+      seaFilter.connect(seaGain);
+      seaGain.connect(master);
+      seaSrc.start();
+
+      this.seaFilter = seaFilter;
+      this.seaGain = seaGain;
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -100,18 +127,33 @@ export class NatureAudioEngine {
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(enabled ? this.volume : 0, this.ctx.currentTime, 0.15);
+      this.masterGain.gain.setTargetAtTime(this.getEffectiveVolume(), this.ctx.currentTime, 0.15);
     }
   }
 
   public setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain && this.ctx && this.enabled) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.1);
+      this.masterGain.gain.setTargetAtTime(this.getEffectiveVolume(), this.ctx.currentTime, 0.1);
     }
   }
 
-  public update(dt: number, elapsed: number, visuals: AtmosphereVisuals, season: Season): void {
+  public setExternalFadeFactor(factor: number): void {
+    const clamped = Math.max(0, Math.min(1, factor));
+    if (Math.abs(clamped - this.externalFadeFactor) < 0.005) return;
+    this.externalFadeFactor = clamped;
+    if (this.masterGain && this.ctx && this.enabled) {
+      this.masterGain.gain.setTargetAtTime(this.getEffectiveVolume(), this.ctx.currentTime, 0.25);
+    }
+  }
+
+  public update(
+    dt: number,
+    elapsed: number,
+    visuals: AtmosphereVisuals,
+    season: Season,
+    biome: BiomeType = 'meadow'
+  ): void {
     if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
@@ -130,13 +172,24 @@ export class NatureAudioEngine {
       this.rainGain.gain.setTargetAtTime(targetRain, now, 0.3);
     }
 
-    // Gentle night crickets (not in winter or heavy rain)
+    // Modulate gentle ocean surf swells when in misty_coast
+    if (this.seaGain && this.seaFilter) {
+      const waveCycle = 0.5 + 0.5 * Math.sin(elapsed * 0.72);
+      const isCoast = biome === 'misty_coast';
+      const targetSea = isCoast ? 0.08 + waveCycle * 0.14 : 0;
+      const targetFreq = 260 + waveCycle * 340 + visuals.windStrength * 120;
+      this.seaGain.gain.setTargetAtTime(targetSea, now, 0.45);
+      this.seaFilter.frequency.setTargetAtTime(targetFreq, now, 0.35);
+    }
+
+    // Gentle night crickets (not in winter, heavy rain, or open coast)
     this.cricketCooldown -= dt;
     if (
       this.cricketCooldown <= 0 &&
       visuals.nightFactor > 0.45 &&
       visuals.rainIntensity < 0.45 &&
-      season !== 'winter'
+      season !== 'winter' &&
+      biome !== 'misty_coast'
     ) {
       this.playCricketChirp();
       this.cricketCooldown = 1.6 + Math.random() * 2.8;
@@ -388,6 +441,88 @@ export class NatureAudioEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.4);
+  }
+
+  public playSkyLanternChime(): void {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [329.63, 440.0, 523.25, 659.25];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = this.ctx.createGain();
+      const start = now + idx * 0.14;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.025, start + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.8);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.85);
+    });
+  }
+
+  public playTimerBell(): void {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = this.ctx.createGain();
+      const start = now + idx * 0.22;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.035 / (idx * 0.4 + 1), start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 2.4);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 2.45);
+    });
+  }
+
+  public playCompanionChime(): void {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [587.33, 783.99].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const gain = this.ctx.createGain();
+      const start = now + idx * 0.09;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.02, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    });
+  }
+
+  public playRestToggle(resting: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(resting ? 392 : 330, now);
+    osc.frequency.exponentialRampToValueAtTime(resting ? 330 : 440, now + 0.22);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.018, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
   }
 
   public dispose(): void {

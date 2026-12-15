@@ -2,6 +2,7 @@ import {
   AtmosphereVisuals,
   BiomeType,
   CloudEntity,
+  CompanionState,
   CreatureEntity,
   FallingFruit,
   FallingLeaf,
@@ -14,6 +15,7 @@ import {
   RainSplash,
   Season,
   ShootingStar,
+  SkyLantern,
   SparkleMote,
   SpiritState,
   StructureEntity,
@@ -51,6 +53,8 @@ export interface RenderContextData {
   shootingStars: ShootingStar[];
   sparkles: SparkleMote[];
   floatingLanterns: FloatingLantern[];
+  skyLanterns: SkyLantern[];
+  companion: CompanionState | null;
   structureStates: Map<string, StructureInteractionState>;
   activeInteractableId: string | null;
   spirit: SpiritState;
@@ -70,6 +74,10 @@ export class PixelWorldRenderer {
     }
     ctx.imageSmoothingEnabled = false;
     this.offCtx = ctx;
+  }
+
+  public getOffscreenCanvas(): HTMLCanvasElement {
+    return this.offscreen;
   }
 
   public render(targetCanvas: HTMLCanvasElement, data: RenderContextData): void {
@@ -98,9 +106,15 @@ export class PixelWorldRenderer {
     if (data.visuals.auroraAlpha > 0.03) {
       this.drawAurora(ctx, w, data.cameraX, data.elapsedTime, data.visuals.auroraAlpha);
     }
-    if (data.visuals.starAlpha > 0.02) {
-      this.drawStars(ctx, w, data.cameraX, data.elapsedTime, data.visuals.starAlpha);
-      this.drawShootingStars(ctx, data.shootingStars, data.visuals.starAlpha);
+    if (data.visuals.starAlpha > 0.02 || data.visuals.meteorShowerIntensity > 0.05) {
+      if (data.visuals.starAlpha > 0.02) {
+        this.drawStars(ctx, w, data.cameraX, data.elapsedTime, data.visuals.starAlpha);
+      }
+      this.drawShootingStars(
+        ctx,
+        data.shootingStars,
+        Math.max(data.visuals.starAlpha, data.visuals.meteorShowerIntensity * 0.9)
+      );
     }
 
     // 3. Sun & Moon
@@ -243,13 +257,57 @@ export class PixelWorldRenderer {
       ctx.globalAlpha = 1;
     }
 
+    // 11c. Rising Sky Wish Lanterns
+    for (const sl of data.skyLanterns) {
+      const sx = Math.round(sl.x - data.cameraX);
+      const sy = Math.round(sl.y);
+      if (sx < -12 || sx > w + 12 || sy < -10 || sy > h + 6) continue;
+      const fade = Math.min(1, Math.min(sl.age / 0.8, (sl.maxAge - sl.age) / 3));
+      ctx.globalAlpha = Math.max(0, fade * 0.35);
+      ctx.fillStyle = '#fde68a';
+      this.fillPixelDisc(ctx, sx, sy - 1, 4);
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(sx - 1, sy - 3, 3, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(sx - 1, sy - 2, 3, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(sx, sy - 1, 1, 1);
+      ctx.globalAlpha = 1;
+    }
+
     // 12. Small Creatures (behind grass tips slightly)
     for (const chunk of data.chunks) {
       for (const creature of chunk.creatures) {
+        if (data.companion && data.companion.creatureId === creature.id) continue;
         const sx = Math.round(creature.x - data.cameraX);
         if (sx < -24 || sx > w + 24) continue;
         const groundY = getTerrainY(creature.x);
         this.drawCreature(ctx, sx, groundY, creature, data.visuals, data.elapsedTime);
+      }
+    }
+
+    // 12a. Temporary Friendly Companion
+    if (data.companion) {
+      const comp = data.companion;
+      const sx = Math.round(comp.x - data.cameraX);
+      if (sx >= -24 && sx <= w + 24) {
+        const groundY = getTerrainY(comp.x);
+        const fakeCreature: CreatureEntity = {
+          id: comp.creatureId,
+          kind: comp.kind,
+          rarity: 'rare',
+          homeX: comp.x,
+          x: comp.x,
+          yOffset: comp.yOffset,
+          vx: comp.vx,
+          vy: comp.vy,
+          facing: comp.facing,
+          state: comp.state === 'follow' ? 'move' : comp.state,
+          stateTimer: 1,
+          animPhase: comp.animPhase,
+        };
+        this.drawCreature(ctx, sx, groundY, fakeCreature, data.visuals, data.elapsedTime);
       }
     }
 
@@ -368,6 +426,7 @@ export class PixelWorldRenderer {
       data.chunks,
       data.structureStates,
       data.floatingLanterns,
+      data.skyLanterns,
       data.visuals,
       data.elapsedTime
     );
@@ -695,6 +754,13 @@ export class PixelWorldRenderer {
     const brooks = chunks.map((c) => c.brook).filter((b): b is NonNullable<typeof b> => b !== null);
     const seedRef = 4219;
 
+    // Moon screen X for night water shimmer reflection
+    const t = visuals.timeOfDay;
+    const moonActive = visuals.nightFactor > 0.25 && (t >= 0.72 || t <= 0.28);
+    const nightProg = t >= 0.72 ? (t - 0.72) / 0.56 : (t + 0.28) / 0.56;
+    const moonScreenX = Math.round(w * (0.18 + nightProg * 0.64));
+    const moonVis = Math.max(0.15, 1 - visuals.cloudCover * 0.55) * visuals.nightFactor;
+
     for (let sx = 0; sx < w; sx++) {
       const wx = Math.floor(cameraX + sx);
       const gy = getTerrainY(wx);
@@ -707,6 +773,8 @@ export class PixelWorldRenderer {
 
       let biomeGrassTip = pal.grassTip[0];
       let biomeGrassBase = pal.grassBase[0];
+      let isSandCoast = false;
+
       if (biome === 'tall_grassland') {
         biomeGrassTip = lerpColor(biomeGrassTip, '#556145', 0.36);
         biomeGrassBase = lerpColor(biomeGrassBase, '#22291a', 0.4);
@@ -722,27 +790,69 @@ export class PixelWorldRenderer {
       } else if (biome === 'ancient_sanctuary') {
         biomeGrassTip = lerpColor(biomeGrassTip, '#33524d', 0.34);
         biomeGrassBase = lerpColor(biomeGrassBase, '#152928', 0.36);
+      } else if (biome === 'spider_lily_valley') {
+        biomeGrassTip = lerpColor(biomeGrassTip, '#4f2c34', 0.48);
+        biomeGrassBase = lerpColor(biomeGrassBase, '#24141c', 0.52);
+      } else if (biome === 'misty_coast') {
+        biomeGrassTip = '#8a7f6c';
+        biomeGrassBase = '#615749';
+        isSandCoast = true;
       }
 
       const inBrook = brooks.find((b) => wx >= b.startX && wx <= b.endX);
       if (inBrook) {
         const edgeDist = Math.min(wx - inBrook.startX, inBrook.endX - wx);
-        const depth = Math.min(4, Math.max(2, Math.floor(edgeDist * 0.35) + 1));
+        const depth = inBrook.isCoast
+          ? Math.min(7, Math.max(2, Math.floor(edgeDist * 0.42) + 1))
+          : Math.min(4, Math.max(2, Math.floor(edgeDist * 0.35) + 1));
         const waterY = gy + 1;
-        const surfColor = lerpColor(pal.waterSurface, sky.skyHorizon, 0.35);
+        const baseSurf = inBrook.isCoast ? '#3c5e75' : pal.waterSurface;
+        const baseDeep = inBrook.isCoast ? '#182b3b' : pal.waterDeep;
+        const surfColor = lerpColor(baseSurf, sky.skyHorizon, 0.35);
         ctx.fillStyle = shade > 0.05 ? darkenColor(surfColor, shade) : surfColor;
         ctx.fillRect(sx, waterY, 1, 1);
 
-        const deepColor = shade > 0.05 ? darkenColor(pal.waterDeep, shade) : pal.waterDeep;
+        const deepColor = shade > 0.05 ? darkenColor(baseDeep, shade) : baseDeep;
         ctx.fillStyle = deepColor;
         ctx.fillRect(sx, waterY + 1, 1, depth);
 
-        if ((wx + Math.floor(elapsed * 4)) % 15 === 0 && visuals.nightFactor < 0.8) {
+        // Coastal surf lapping foam near shoreline edges
+        if (inBrook.isCoast) {
+          const waveReach = 3 + Math.sin(elapsed * 2.1 + wx * 0.05) * 2.2;
+          if (edgeDist <= waveReach) {
+            ctx.fillStyle = '#cbd5e1';
+            ctx.globalAlpha = 0.55;
+            ctx.fillRect(sx, waterY, 1, 1);
+            ctx.globalAlpha = 1;
+          }
+        }
+
+        // Moon & starlight reflection shimmer on water at night
+        if (moonActive) {
+          const distMoon = Math.abs(sx - moonScreenX);
+          if (distMoon < 13) {
+            const shimmerWave = Math.sin(elapsed * 3.2 + wx * 0.7) > 0.05;
+            if (shimmerWave && distMoon < 10 - (wx % 4)) {
+              ctx.globalAlpha = moonVis * (1 - distMoon / 14) * 0.85;
+              ctx.fillStyle = distMoon < 4 ? '#fef9c3' : sky.moonColor;
+              ctx.fillRect(sx, waterY, 1, 1);
+              if (depth >= 3 && (wx + Math.floor(elapsed * 3)) % 3 === 0) {
+                ctx.fillRect(sx, waterY + 2, 1, 1);
+              }
+              ctx.globalAlpha = 1;
+            }
+          } else if ((wx * 13 + Math.floor(elapsed * 2.5)) % 29 === 0) {
+            ctx.globalAlpha = moonVis * 0.55;
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillRect(sx, waterY, 1, 1);
+            ctx.globalAlpha = 1;
+          }
+        } else if ((wx + Math.floor(elapsed * 4)) % 15 === 0 && visuals.nightFactor < 0.8) {
           ctx.fillStyle = lightenColor(surfColor, 0.35);
           ctx.fillRect(sx, waterY, 1, 1);
         }
 
-        ctx.fillStyle = pal.soilTop;
+        ctx.fillStyle = isSandCoast ? '#5c5244' : pal.soilTop;
         ctx.fillRect(sx, waterY + depth + 1, 1, 3);
         ctx.fillStyle = pal.soilDeep;
         ctx.fillRect(sx, waterY + depth + 4, 1, h - (waterY + depth + 4));
@@ -967,6 +1077,14 @@ export class PixelWorldRenderer {
       baseCol = season === 'autumn' ? '#c99f3c' : '#539e5a';
       hiCol = season === 'autumn' ? '#f0ca5b' : '#85cc78';
       deepCol = season === 'autumn' ? '#8f6c22' : '#356b3e';
+    } else if (tree.kind === 'red_camellia') {
+      baseCol = '#3b242c';
+      hiCol = '#6e3b46';
+      deepCol = '#24141a';
+    } else if (tree.kind === 'driftwood_pine') {
+      baseCol = season === 'winter' ? '#6e8799' : '#3d5e58';
+      hiCol = season === 'winter' ? '#a5bfcf' : '#658f87';
+      deepCol = '#243836';
     }
 
     if (shadeAmount > 0.04) {
@@ -975,8 +1093,9 @@ export class PixelWorldRenderer {
       deepCol = darkenColor(deepCol, shadeAmount);
     }
 
-    if (tree.kind === 'pine') {
+    if (tree.kind === 'pine' || tree.kind === 'driftwood_pine') {
       const tiers = 3;
+      const windLean = tree.kind === 'driftwood_pine' ? 2 : 0;
       for (let t = 0; t < tiers; t++) {
         const tierY = gy - tree.height + t * Math.round((tree.height * 0.56) / tiers);
         const tierW = Math.round(r * (0.5 + t * 0.24));
@@ -984,7 +1103,7 @@ export class PixelWorldRenderer {
         for (let row = 0; row < tierH; row++) {
           const rw = Math.max(1, Math.round((row / tierH) * tierW));
           ctx.fillStyle = row === 0 && season === 'winter' ? '#e8f4fc' : t === 0 ? hiCol : baseCol;
-          ctx.fillRect(cx - rw, tierY + row, rw * 2, 1);
+          ctx.fillRect(cx + windLean - rw, tierY + row, rw * 2, 1);
         }
       }
       return;
@@ -1057,6 +1176,15 @@ export class PixelWorldRenderer {
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(lx, ly, 2, 2);
         ctx.globalAlpha = 1;
+      }
+    }
+
+    if (tree.kind === 'red_camellia') {
+      for (let f = 0; f < 5; f++) {
+        const fx = cx + ((hashInt(tree.seed + f * 41) % Math.max(4, r * 1.3)) - r * 0.65);
+        const fy = cy + ((hashInt(tree.seed + f * 67) % Math.max(3, r * 0.9)) - r * 0.35);
+        ctx.fillStyle = f % 2 === 0 ? '#ef4444' : '#fb7185';
+        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 1);
       }
     }
   }
@@ -1142,6 +1270,23 @@ export class PixelWorldRenderer {
       ctx.fillStyle = '#fef08a';
       ctx.fillRect(headX, headY, 1, 1);
       ctx.globalAlpha = 1;
+    } else if (flower.kind === 'spider_lily') {
+      const glow = 0.8 + 0.2 * Math.sin(elapsed * 2.2 + flower.swayPhase);
+      ctx.globalAlpha = glow;
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(headX - 2, headY - 1, 5, 1);
+      ctx.fillRect(headX - 1, headY - 2, 3, 1);
+      ctx.fillStyle = '#fb7185';
+      ctx.fillRect(headX - 2, headY - 2, 1, 1);
+      ctx.fillRect(headX + 2, headY - 2, 1, 1);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillRect(headX, headY - 3, 1, 1);
+      ctx.globalAlpha = 1;
+    } else if (flower.kind === 'sea_thrift') {
+      ctx.fillStyle = '#f472b6';
+      ctx.fillRect(headX - 1, headY - 1, 3, 2);
+      ctx.fillStyle = '#fbcfe8';
+      ctx.fillRect(headX, headY - 1, 1, 1);
     }
   }
 
@@ -1175,6 +1320,12 @@ export class PixelWorldRenderer {
     if (biome === 'tall_grassland') {
       rawBase = lerpColor(rawBase, '#22291a', 0.32);
       rawTip = lerpColor(rawTip, '#647052', 0.32);
+    } else if (biome === 'spider_lily_valley') {
+      rawBase = lerpColor(rawBase, '#2b1820', 0.55);
+      rawTip = lerpColor(rawTip, '#5c313b', 0.55);
+    } else if (biome === 'misty_coast') {
+      rawBase = '#4b594d';
+      rawTip = '#808f7c';
     }
 
     const baseCol = cloudShade > 0.04 ? darkenColor(rawBase, cloudShade) : rawBase;
@@ -1409,6 +1560,33 @@ export class PixelWorldRenderer {
         ctx.fillRect(sx - 1, y - 3, 1, 1);
         ctx.fillRect(sx + 1, y - 3, 1, 1);
       }
+      return;
+    }
+
+    if (c.kind === 'sea_crab') {
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(sx - 2, y - 2, 4, 2);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillRect(sx - 3, y - 3, 1, 1);
+      ctx.fillRect(sx + 2, y - 3, 1, 1);
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(sx - 2, y, 1, 1);
+      ctx.fillRect(sx + 1, y, 1, 1);
+      return;
+    }
+
+    if (c.kind === 'sea_gull') {
+      ctx.fillStyle = '#f8fafc';
+      if (flap) {
+        ctx.fillRect(sx - 2, y - 3, 2, 1);
+        ctx.fillRect(sx + 1, y - 3, 2, 1);
+      } else {
+        ctx.fillRect(sx - 2, y - 1, 5, 1);
+      }
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(sx - 1, y - 2, 3, 1);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(sx + (dir > 0 ? 2 : -2), y - 2, 1, 1);
     }
   }
 
@@ -1431,14 +1609,17 @@ export class PixelWorldRenderer {
     ctx.globalAlpha = 1;
 
     const sx = Math.round(spirit.x - cameraX);
-    const bob = Math.sin(spirit.walkCycle) * 0.8 + Math.sin(elapsed * 2.4) * 0.5;
-    const sy = Math.round(spirit.y - spirit.hopHeight + bob);
+    const resting = spirit.isResting;
+    const bob = resting
+      ? Math.sin(elapsed * 1.4) * 0.3
+      : Math.sin(spirit.walkCycle) * 0.8 + Math.sin(elapsed * 2.4) * 0.5;
+    const sy = Math.round(spirit.y - spirit.hopHeight + bob + (resting ? 2 : 0));
 
     // Outer gentle bioluminescent halo
-    const haloBoost = visuals.nightFactor * 0.16;
+    const haloBoost = visuals.nightFactor * 0.16 + (spirit.lanternLit ? 0.14 : 0);
     ctx.globalAlpha = 0.12 + haloBoost;
     ctx.fillStyle = '#fde68a';
-    this.fillPixelDisc(ctx, sx, sy - 4, 7);
+    this.fillPixelDisc(ctx, sx, sy - 4, spirit.lanternLit ? 9 : 7);
 
     ctx.globalAlpha = 0.26 + haloBoost;
     ctx.fillStyle = '#fef9c3';
@@ -1449,31 +1630,65 @@ export class PixelWorldRenderer {
     if (spirit.hopHeight < 7) {
       ctx.globalAlpha = 0.22 * (1 - spirit.hopHeight / 7);
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(sx - 2, Math.round(spirit.y), 4, 1);
+      ctx.fillRect(sx - 2, Math.round(spirit.y), resting ? 5 : 4, 1);
       ctx.globalAlpha = 1;
     }
 
-    // Compact low-detail glowing spirit (4x6)
-    ctx.fillStyle = '#d1fae5';
-    ctx.fillRect(sx - 2, sy - 4, 4, 3);
-    ctx.fillStyle = '#fefce8';
-    ctx.fillRect(sx - 2, sy - 7, 4, 3);
+    if (resting) {
+      // Cozy sitting/folded pose
+      ctx.fillStyle = '#d1fae5';
+      ctx.fillRect(sx - 2, sy - 4, 5, 3);
+      ctx.fillStyle = '#ecfdf5';
+      ctx.fillRect(sx - 3, sy - 2, 6, 1);
+      ctx.fillStyle = '#fefce8';
+      ctx.fillRect(sx - 2, sy - 6, 4, 3);
+      ctx.fillStyle = '#86efac';
+      ctx.fillRect(sx, sy - 7, 1, 1);
+      // Calm peaceful eyes
+      const eyeOff = spirit.facing > 0 ? 1 : 0;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(sx - 1 + eyeOff, sy - 5, 1, 1);
+      ctx.fillRect(sx + 1 + eyeOff, sy - 5, 1, 1);
+    } else {
+      // Compact low-detail glowing spirit (4x6)
+      ctx.fillStyle = '#d1fae5';
+      ctx.fillRect(sx - 2, sy - 4, 4, 3);
+      ctx.fillStyle = '#fefce8';
+      ctx.fillRect(sx - 2, sy - 7, 4, 3);
 
-    // Wisp hem
-    const stepShift = Math.round(Math.sin(spirit.walkCycle));
-    ctx.fillStyle = '#ecfdf5';
-    ctx.fillRect(sx - 1 + stepShift, sy - 1, 1, 1);
-    ctx.fillRect(sx + 1 - stepShift, sy - 1, 1, 1);
+      // Wisp hem
+      const stepShift = Math.round(Math.sin(spirit.walkCycle));
+      ctx.fillStyle = '#ecfdf5';
+      ctx.fillRect(sx - 1 + stepShift, sy - 1, 1, 1);
+      ctx.fillRect(sx + 1 - stepShift, sy - 1, 1, 1);
 
-    // Little leaf sprout on crown
-    ctx.fillStyle = '#86efac';
-    ctx.fillRect(sx, sy - 8, 1, 1);
+      // Little leaf sprout on crown
+      ctx.fillStyle = '#86efac';
+      ctx.fillRect(sx, sy - 8, 1, 1);
 
-    // Gentle dark expressive eyes
-    const eyeOff = spirit.facing > 0 ? 1 : 0;
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(sx - 1 + eyeOff, sy - 6, 1, 1);
-    ctx.fillRect(sx + 1 + eyeOff, sy - 6, 1, 1);
+      // Gentle dark expressive eyes
+      const eyeOff = spirit.facing > 0 ? 1 : 0;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(sx - 1 + eyeOff, sy - 6, 1, 1);
+      ctx.fillRect(sx + 1 + eyeOff, sy - 6, 1, 1);
+    }
+
+    // Handheld warm lantern when lit
+    if (spirit.lanternLit) {
+      const lx = sx + spirit.facing * 4;
+      const ly = sy - 5;
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(sx + spirit.facing * 2, ly - 1, spirit.facing > 0 ? 3 : 3, 1);
+      if (spirit.facing < 0) {
+        ctx.fillRect(lx, ly - 1, 3, 1);
+      }
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(lx, ly, 2, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(lx, ly + 1, 2, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(lx + (spirit.facing > 0 ? 0 : 1), ly + 1, 1, 1);
+    }
   }
 
   private drawRain(
@@ -1518,6 +1733,7 @@ export class PixelWorldRenderer {
     chunks: WorldChunk[],
     structureStates: Map<string, StructureInteractionState>,
     floatingLanterns: FloatingLantern[],
+    skyLanterns: SkyLantern[],
     visuals: AtmosphereVisuals,
     elapsed: number
   ): void {
@@ -1528,18 +1744,24 @@ export class PixelWorldRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // At dusk & night, add soft warm light pool around our glowing spirit, structures, NPCs & lantern trees
-    if (visuals.nightFactor > 0.12) {
-      const sx = Math.round(spirit.x - cameraX);
+    // At dusk, mist & night, add soft warm light pool around our glowing spirit (wider when handheld lantern is lit!)
+    const lanternActive = spirit.lanternLit;
+    const poolFactor = lanternActive ? Math.max(0.45, visuals.nightFactor) : visuals.nightFactor;
+    if (poolFactor > 0.12) {
+      const sx = Math.round(spirit.x - cameraX + (lanternActive ? spirit.facing * 4 : 0));
       const sy = Math.round(spirit.y - spirit.hopHeight - 4);
       const pulse = 1 + 0.06 * Math.sin(elapsed * 2.5);
-      const grad = ctx.createRadialGradient(sx, sy, 2, sx, sy, Math.round(24 * pulse));
-      grad.addColorStop(0, `rgba(254, 243, 199, ${0.28 * visuals.nightFactor})`);
-      grad.addColorStop(0.55, `rgba(253, 230, 138, ${0.1 * visuals.nightFactor})`);
+      const radius = Math.round((lanternActive ? 42 : 24) * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, 2, sx, sy, radius);
+      const peakAlpha = (lanternActive ? 0.36 : 0.28) * poolFactor;
+      grad.addColorStop(0, `rgba(254, 243, 199, ${peakAlpha})`);
+      grad.addColorStop(0.55, `rgba(253, 230, 138, ${peakAlpha * 0.38})`);
       grad.addColorStop(1, 'rgba(253, 230, 138, 0)');
       ctx.fillStyle = grad;
-      ctx.fillRect(sx - 24, sy - 24, 48, 48);
+      ctx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
+    }
 
+    if (visuals.nightFactor > 0.12) {
       // Lantern trees, Mushroom Oaks & Spirit Ancient glows
       for (const chunk of chunks) {
         for (const tree of chunk.trees) {
@@ -1609,6 +1831,17 @@ export class PixelWorldRenderer {
         lGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
         ctx.fillStyle = lGrad;
         ctx.fillRect(lx - 10, ly - 10, 20, 20);
+      }
+
+      for (const sl of skyLanterns) {
+        const lx = Math.round(sl.x - cameraX);
+        const ly = Math.round(sl.y - 1);
+        if (lx < -18 || lx > w + 18 || ly < -18 || ly > h + 18) continue;
+        const lGrad = ctx.createRadialGradient(lx, ly, 1, lx, ly, 14);
+        lGrad.addColorStop(0, `rgba(254, 240, 138, ${0.34 * Math.max(0.4, visuals.nightFactor)})`);
+        lGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+        ctx.fillStyle = lGrad;
+        ctx.fillRect(lx - 14, ly - 14, 28, 28);
       }
     }
 

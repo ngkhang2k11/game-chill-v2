@@ -2,7 +2,14 @@ export type GameState = 'TITLE_MENU' | 'PLAYING';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 
-export type WeatherType = 'sunny' | 'shaded' | 'rainy' | 'rainbow' | 'breezy' | 'misty';
+export type WeatherType =
+  | 'sunny'
+  | 'shaded'
+  | 'rainy'
+  | 'rainbow'
+  | 'breezy'
+  | 'misty'
+  | 'meteor_shower';
 
 export type BiomeType =
   | 'meadow'
@@ -10,7 +17,9 @@ export type BiomeType =
   | 'bamboo_grove'
   | 'pine_highland'
   | 'wetland_marsh'
-  | 'ancient_sanctuary';
+  | 'ancient_sanctuary'
+  | 'spider_lily_valley'
+  | 'misty_coast';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'mythic';
 
@@ -28,7 +37,9 @@ export type TreeKind =
   | 'lantern_tree'
   | 'crystal_tree'
   | 'mushroom_oak'
-  | 'spirit_ancient';
+  | 'spirit_ancient'
+  | 'red_camellia'
+  | 'driftwood_pine';
 
 export type FlowerKind =
   | 'daisy'
@@ -40,7 +51,9 @@ export type FlowerKind =
   | 'sunflower'
   | 'lantern_bell'
   | 'moon_lotus'
-  | 'star_orchid';
+  | 'star_orchid'
+  | 'spider_lily'
+  | 'sea_thrift';
 
 export type CreatureKind =
   | 'butterfly'
@@ -59,7 +72,9 @@ export type CreatureKind =
   | 'glow_moth'
   | 'spirit_fox'
   | 'moss_cat'
-  | 'stardust_sprite';
+  | 'stardust_sprite'
+  | 'sea_crab'
+  | 'sea_gull';
 
 export interface TreeEntity {
   id: string;
@@ -107,6 +122,7 @@ export interface BrookSegment {
   startX: number;
   endX: number;
   surfaceOffset: number;
+  isCoast?: boolean;
 }
 
 export interface CreatureEntity {
@@ -174,6 +190,31 @@ export interface FloatingLantern {
   age: number;
   maxAge: number;
   phase: number;
+}
+
+export interface SkyLantern {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  maxAge: number;
+  phase: number;
+  message?: string;
+}
+
+export interface CompanionState {
+  creatureId: string;
+  kind: CreatureKind;
+  x: number;
+  yOffset: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  animPhase: number;
+  remainingTime: number;
+  state: 'follow' | 'idle' | 'hop';
 }
 
 export interface WorldChunk {
@@ -299,6 +340,9 @@ export interface SpiritState {
   hopHeight: number;
   hopVel: number;
   glowPulse: number;
+  isResting: boolean;
+  lanternLit: boolean;
+  restTimer: number;
   trail: Array<{ x: number; y: number; age: number; maxAge: number }>;
 }
 
@@ -323,4 +367,5 @@ export interface AtmosphereVisuals {
   fireflyFactor: number; // 0..1
   mistIntensity: number; // 0..1
   auroraAlpha: number; // 0..1
+  meteorShowerIntensity: number; // 0..1
 }
